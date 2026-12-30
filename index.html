@@ -1,0 +1,936 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Para Alesita — Gerbera Morada</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000000;
+      color: #eedbff;
+      font-family: "Courier New", Courier, monospace;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      background: radial-gradient(circle at 50% 45%, #11061c 0%, #050208 52%, #000000 100%);
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    canvas:active {
+      cursor: grabbing;
+    }
+
+    .message-wrap {
+      position: fixed;
+      left: 16px;
+      right: 16px;
+      bottom: 60px;
+      display: flex;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 12;
+      opacity: 0;
+      transform: translateY(14px);
+      transition: opacity 1.3s ease, transform 1.3s ease;
+    }
+
+    .message-wrap.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .message-card {
+      max-width: min(92vw, 500px);
+      background: rgba(8, 3, 14, 0.78);
+      border: 1px solid rgba(198, 138, 255, 0.42);
+      box-shadow: 0 0 26px rgba(155, 75, 235, 0.22);
+      border-radius: 14px;
+      padding: 11px 20px;
+      text-align: center;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+    }
+
+    .message-text {
+      font-size: clamp(14px, 3.8vw, 19px);
+      line-height: 1.45;
+      letter-spacing: 0.04em;
+      color: #f3e4ff;
+      text-shadow: 0 0 12px rgba(190, 110, 255, 0.55);
+    }
+
+    .message-sub {
+      margin-top: 4px;
+      font-size: 10px;
+      letter-spacing: 0.12em;
+      color: rgba(212, 174, 255, 0.72);
+      text-transform: uppercase;
+    }
+
+    .hud-bottom {
+      position: fixed;
+      bottom: 14px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+      z-index: 15;
+      pointer-events: none;
+    }
+
+    .hud-bottom button {
+      pointer-events: auto;
+      font-family: "Courier New", Courier, monospace;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      padding: 6px 13px;
+      border-radius: 999px;
+      border: 1px solid rgba(196, 136, 255, 0.42);
+      background: rgba(12, 5, 20, 0.82);
+      color: #ebd6ff;
+      cursor: pointer;
+    }
+
+    .hud-bottom button:hover {
+      background: rgba(162, 82, 240, 0.24);
+      border-color: rgba(220, 175, 255, 0.82);
+    }
+
+    .hud-bottom button:active {
+      transform: scale(0.96);
+    }
+
+    .status-pill {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      font-size: 10px;
+      letter-spacing: 0.05em;
+      color: rgba(222, 188, 255, 0.65);
+      background: rgba(10, 4, 16, 0.68);
+      border: 1px solid rgba(196, 136, 255, 0.22);
+      border-radius: 999px;
+      padding: 4px 10px;
+      pointer-events: none;
+      z-index: 10;
+      transition: opacity 0.8s ease;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage"></div>
+  <div class="status-pill" id="status">inicializando…</div>
+
+  <div class="message-wrap" id="message-wrap">
+    <div class="message-card">
+      <div class="message-text" id="message-text">la gerbera más linda para la niña más linda, te amo alesita</div>
+      <div class="message-sub">una flor digital que nunca se marchita</div>
+    </div>
+  </div>
+
+  <div class="hud-bottom">
+    <button id="btn-replay" type="button">[ repetir ]</button>
+    <button id="btn-spin" type="button">[ giro: sí ]</button>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // ============================================================
+      // PERSONALIZA AQUÍ TU MENSAJE FINAL (o usa ?msg=Tu+mensaje en la URL)
+      // ============================================================
+      const MENSAJE_FINAL = "la gerbera más linda para la niña más linda, te amo alesita";
+
+      const params = new URLSearchParams(window.location.search);
+      const customMsg = params.get("msg");
+      document.getElementById("message-text").textContent =
+        customMsg && customMsg.trim() ? customMsg.trim() : MENSAJE_FINAL;
+
+      const stage = document.getElementById("stage");
+      const statusEl = document.getElementById("status");
+      const messageWrap = document.getElementById("message-wrap");
+      const btnReplay = document.getElementById("btn-replay");
+      const btnSpin = document.getElementById("btn-spin");
+
+      const isMobile = window.innerWidth < 768 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+      const GLYPHS = " .,:;-=+*x#%@";
+
+      // ============================================================
+      // 1. UTILIDADES MATEMÁTICAS Y NUBE DE PUNTOS
+      // ============================================================
+      function hash2(a, b) {
+        const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453123;
+        return s - Math.floor(s);
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function lerpColor(c1, c2, t) {
+        return [
+          lerp(c1[0], c2[0], t),
+          lerp(c1[1], c2[1], t),
+          lerp(c1[2], c2[2], t)
+        ];
+      }
+
+      function clamp01(v) {
+        return Math.max(0, Math.min(1, v));
+      }
+
+      function norm3(v) {
+        const l = Math.hypot(v[0], v[1], v[2]) || 1;
+        return [v[0] / l, v[1] / l, v[2] / l];
+      }
+
+      function cross3(a, b) {
+        return [
+          a[1] * b[2] - a[2] * b[1],
+          a[2] * b[0] - a[0] * b[2],
+          a[0] * b[1] - a[1] * b[0]
+        ];
+      }
+
+      function makeFrame(dir, roll) {
+        const forward = norm3(dir);
+        const ref = Math.abs(forward[1]) > 0.92 ? [1, 0, 0] : [0, 1, 0];
+        let right = norm3(cross3(ref, forward));
+        let up = norm3(cross3(forward, right));
+
+        if (roll) {
+          const c = Math.cos(roll);
+          const s = Math.sin(roll);
+          const r2 = [
+            right[0] * c + up[0] * s,
+            right[1] * c + up[1] * s,
+            right[2] * c + up[2] * s
+          ];
+          const u2 = [
+            up[0] * c - right[0] * s,
+            up[1] * c - right[1] * s,
+            up[2] * c - right[2] * s
+          ];
+          right = r2;
+          up = u2;
+        }
+        return { right, up, forward };
+      }
+
+      function toWorldPos(local, frame, origin) {
+        const r = frame.right, u = frame.up, f = frame.forward;
+        return [
+          origin[0] + r[0] * local[0] + u[0] * local[1] + f[0] * local[2],
+          origin[1] + r[1] * local[0] + u[1] * local[1] + f[1] * local[2],
+          origin[2] + r[2] * local[0] + u[2] * local[1] + f[2] * local[2]
+        ];
+      }
+
+      function toWorldVec(local, frame) {
+        const r = frame.right, u = frame.up, f = frame.forward;
+        return norm3([
+          r[0] * local[0] + u[0] * local[1] + f[0] * local[2],
+          r[1] * local[0] + u[1] * local[1] + f[1] * local[2],
+          r[2] * local[0] + u[2] * local[1] + f[2] * local[2]
+        ]);
+      }
+
+      function createPointCloud() {
+        const positions = [];
+        const normals = [];
+        const colors = [];
+        const orders = [];
+        const sizes = [];
+        const biases = [];
+
+        return {
+          positions, normals, colors, orders, sizes, biases,
+          addPoint(x, y, z, nx, ny, nz, r, g, b, order, size, bias) {
+            positions.push(x, y, z);
+            const nLen = Math.hypot(nx, ny, nz) || 1;
+            normals.push(nx / nLen, ny / nLen, nz / nLen);
+            colors.push(clamp01(r), clamp01(g), clamp01(b));
+            orders.push(clamp01(order));
+            sizes.push(size);
+            biases.push(bias);
+          },
+          get count() {
+            return positions.length / 3;
+          }
+        };
+      }
+
+      // ============================================================
+      // 2. GERBERA MORADA 3D (pétalos redondeados, ~9,500 partículas)
+      // ============================================================
+      function buildPurpleGerbera(cloud, opts) {
+        const origin = opts.origin || [0, 0.72, 0.10];
+        const direction = opts.direction || [0.06, 0.56, 0.82];
+        const scale = opts.scale || 1.12;
+        const roll = opts.roll || 0.12;
+        const frame = makeFrame(direction, roll);
+
+        const pal = {
+          eyeCore:     [0.24, 0.10, 0.34],
+          eyePlum:     [0.48, 0.18, 0.64],
+          eyeGold:     [0.96, 0.80, 0.30],
+          eyeRingDark: [0.28, 0.09, 0.38],
+
+          petalDeep:   [0.44, 0.12, 0.66],
+          petalMain:   [0.72, 0.28, 0.94],
+          petalOrchid: [0.85, 0.50, 1.00],
+          petalTip:    [0.95, 0.80, 1.00],
+
+          calyxDark:   [0.22, 0.42, 0.16],
+          calyxLight:  [0.46, 0.70, 0.28],
+          stemDark:    [0.22, 0.44, 0.16],
+          stemLight:   [0.46, 0.70, 0.28]
+        };
+
+        // Perfil de pétalo de gerbera REAL: base angosta, cuerpo paralelo/lengüeta y punta REDONDEADA
+        function gerberaPetalWidth(u) {
+          if (u < 0.22) {
+            // Ensanchamiento suave desde el centro
+            return 0.42 + 0.58 * Math.sin((u / 0.22) * Math.PI * 0.5);
+          }
+          if (u <= 0.80) {
+            // Cuerpo ancho y uniforme estilo lengüeta
+            const midT = (u - 0.22) / 0.58;
+            return 1.0 + 0.06 * Math.sin(midT * Math.PI);
+          }
+          // Punta semicircular bien redondeada (nada puntiaguda)
+          const tipT = (u - 0.80) / 0.20;
+          return Math.sqrt(Math.max(0.0, 1.0 - tipT * tipT));
+        }
+
+        // ---- 2A. TALLO CURVADO VERDE (~260 pts) ----
+        const stemLen = 3.45 * scale;
+        const stemSteps = 36;
+        const stemRing = 7;
+        const startPos = toWorldPos([0, 0, -0.20 * scale], frame, origin);
+
+        for (let i = 0; i <= stemSteps; i++) {
+          const t = i / stemSteps;
+          const archX = Math.sin(t * Math.PI * 0.75) * 0.20 * scale;
+          const archZ = -Math.pow(t, 1.25) * 0.68 * scale - Math.sin(t * Math.PI) * 0.14 * scale;
+          const sx = startPos[0] + archX;
+          const sy = startPos[1] - t * stemLen;
+          const sz = startPos[2] + archZ;
+          const rad = (0.105 + 0.10 * Math.exp(-t * 9.0) - 0.02 * t) * scale;
+
+          for (let k = 0; k < stemRing; k++) {
+            const ka = (k / stemRing) * Math.PI * 2 + i * 0.3;
+            const nx = Math.cos(ka), nz = Math.sin(ka);
+            const sCol = lerpColor(pal.stemDark, pal.stemLight, clamp01(0.35 + 0.45 * (1.0 - t)));
+            cloud.addPoint(
+              sx + nx * rad, sy, sz + nz * rad,
+              nx, 0.10, nz,
+              sCol[0], sCol[1], sCol[2],
+              (1.0 - t) * 0.14,
+              0.96,
+              (hash2(i, k) - 0.5) * 0.10
+            );
+          }
+        }
+
+        // ---- 2B. CÁLIZ VERDE DETRÁS DE LA FLOR (~420 pts) ----
+        const bractCount = 18;
+        for (let b = 0; b < bractCount; b++) {
+          const ang = (b / bractCount) * Math.PI * 2;
+          const ca = Math.cos(ang), sa = Math.sin(ang);
+          for (let iu = 0; iu <= 7; iu++) {
+            const u = iu / 7;
+            const halfW = 0.11 * scale * Math.sin(Math.pow(u, 0.65) * Math.PI);
+            const r = (0.18 + u * 0.78) * scale;
+            const z = lerp(-0.24, -0.05, u) * scale;
+            for (let iv = -1; iv <= 1; iv++) {
+              const lx = ca * r - sa * iv * halfW * 0.75;
+              const ly = sa * r + ca * iv * halfW * 0.75;
+              const col = lerpColor(pal.calyxDark, pal.calyxLight, u);
+              const wp = toWorldPos([lx, ly, z], frame, origin);
+              const wn = toWorldVec([ca * 0.4, sa * 0.4, -0.88], frame);
+              cloud.addPoint(wp[0], wp[1], wp[2], wn[0], wn[1], wn[2], col[0], col[1], col[2], 0.14 + u * 0.08, 0.94, 0);
+            }
+          }
+        }
+
+        // ---- 2C. CENTRO EN ESPIRAL DE FIBONACCI (~620 pts) ----
+        const discR = 0.62 * scale;
+        const discN = 620;
+        const goldenAngle = 2.39996323;
+
+        for (let i = 0; i < discN; i++) {
+          const t = i / discN;
+          const rNorm = Math.sqrt(t);
+          const r = rNorm * discR;
+          const a = i * goldenAngle;
+          const lz = Math.cos(rNorm * Math.PI * 0.48) * 0.22 * scale;
+
+          let col;
+          if (rNorm < 0.46) {
+            col = lerpColor(pal.eyeCore, pal.eyePlum, (rNorm / 0.46) * 0.75);
+          } else if (rNorm < 0.75) {
+            const gt = (rNorm - 0.46) / 0.29;
+            col = lerpColor(pal.eyePlum, pal.eyeGold, Math.sin(gt * Math.PI) * 0.96);
+          } else {
+            col = lerpColor(pal.eyePlum, pal.eyeRingDark, (rNorm - 0.75) / 0.25);
+          }
+
+          const wp = toWorldPos([Math.cos(a) * r, Math.sin(a) * r, lz], frame, origin);
+          const wn = toWorldVec([Math.cos(a) * rNorm * 0.4, Math.sin(a) * rNorm * 0.4, 0.92], frame);
+          cloud.addPoint(
+            wp[0], wp[1], wp[2], wn[0], wn[1], wn[2],
+            col[0], col[1], col[2],
+            0.22 + rNorm * 0.15,
+            1.0,
+            (hash2(i, 3.1) - 0.5) * 0.14
+          );
+        }
+
+        // ---- 2D. 3 CAPAS DE PÉTALOS MORADOS REDONDEADOS (~8,100 pts) ----
+        const layers = [
+          // Capa 1: corona interna corta
+          { count: 18, len: 0.76, width: 0.175, tilt: 0.38, droop: 0.06, zOff: 0.11, uSteps: 11, vSteps: 4, orderStart: 0.36, orderSpan: 0.18, bright: 1.04 },
+          // Capa 2: pétalos medios protagonistas
+          { count: 24, len: 1.56, width: 0.245, tilt: 0.16, droop: 0.18, zOff: 0.04, uSteps: 18, vSteps: 5, orderStart: 0.50, orderSpan: 0.24, bright: 1.02 },
+          // Capa 3: pétalos externos largos
+          { count: 26, len: 1.94, width: 0.275, tilt: -0.05, droop: 0.28, zOff: -0.05, uSteps: 20, vSteps: 5, orderStart: 0.70, orderSpan: 0.28, bright: 0.92 }
+        ];
+
+        for (let li = 0; li < layers.length; li++) {
+          const L = layers[li];
+          for (let p = 0; p < L.count; p++) {
+            const jitterA = (hash2(li * 41, p) - 0.5) * 0.03;
+            const angle = (p / L.count) * Math.PI * 2 + li * (Math.PI / L.count) + jitterA;
+            const ca = Math.cos(angle), sa = Math.sin(angle);
+            const pLen = L.len * scale * (0.95 + hash2(p, li * 7) * 0.10);
+            const pW = L.width * scale;
+            const wave = (hash2(p * 3.1, li) - 0.5) * 0.05 * scale;
+
+            for (let iu = 0; iu <= L.uSteps; iu++) {
+              const u = iu / L.uSteps;
+              const wFactor = gerberaPetalWidth(u);
+              const halfW = pW * 0.5 * wFactor;
+              const r = discR * (li === 0 ? 0.80 : 0.85) + u * pLen;
+              const z = L.zOff * scale
+                + Math.sin(u * Math.PI * 0.78) * 0.16 * scale
+                + u * L.tilt * scale
+                - Math.pow(u, 2.2) * L.droop * scale
+                + wave * u;
+
+              // En el borde redondeado (u > 0.88) reducimos un poco los puntos laterales para distribución uniforme
+              const localV = u > 0.92 ? Math.max(2, L.vSteps - 2) : L.vSteps;
+
+              for (let iv = 0; iv <= localV; iv++) {
+                const v = (iv / localV) * 2 - 1;
+                const absV = Math.abs(v);
+                const groove = (v * v - 0.35) * 0.032 * scale * Math.sin(u * Math.PI);
+                const lx = ca * r - sa * (v * halfW);
+                const ly = sa * r + ca * (v * halfW);
+                const lz = z + groove;
+
+                let col = lerpColor(pal.petalDeep, pal.petalMain, clamp01(Math.pow(u, 0.70) * 1.15));
+                col = lerpColor(col, pal.petalOrchid, clamp01(Math.pow(u, 1.35) * 0.85));
+                col = lerpColor(col, pal.petalTip, Math.pow(u, 2.4) * 0.82);
+
+                const midGlow = Math.exp(-Math.pow(v * 3.6, 2)) * 0.12;
+                const edgeShade = Math.pow(absV, 2.6) * 0.24;
+                col = [
+                  col[0] * L.bright * (1.0 + midGlow - edgeShade),
+                  col[1] * L.bright * (1.0 + midGlow * 0.8 - edgeShade),
+                  col[2] * L.bright * (1.0 + midGlow - edgeShade * 0.85)
+                ];
+
+                const wp = toWorldPos([lx, ly, lz], frame, origin);
+                const wn = toWorldVec([ca * (0.18 + u * 0.20) - sa * v * 0.36, sa * (0.18 + u * 0.20) + ca * v * 0.36, 0.90 - u * 0.24], frame);
+
+                const pDelay = (p / L.count) * (L.orderSpan * 0.35);
+                const order = L.orderStart + pDelay + u * (L.orderSpan * 0.65);
+
+                cloud.addPoint(
+                  wp[0], wp[1], wp[2], wn[0], wn[1], wn[2],
+                  col[0], col[1], col[2],
+                  order,
+                  1.02,
+                  (hash2(p * 11 + iu, iv) - 0.5) * 0.14
+                );
+              }
+            }
+          }
+        }
+      }
+
+      // ============================================================
+      // 3. CONSTRUIR LA GERBERA MORADA
+      // ============================================================
+      const cloud = createPointCloud();
+      buildPurpleGerbera(cloud, {
+        origin: [0, 0.68, 0.10],
+        direction: [0.06, 0.56, 0.82],
+        scale: 1.12,
+        roll: 0.12
+      });
+
+      // ============================================================
+      // 4. CÁMARA, CONTROLES TÁCTILES/RATÓN Y ANIMACIÓN
+      // ============================================================
+      const state = {
+        theta: 0.20,
+        phi: 1.36,
+        radius: isMobile ? 10.6 : 8.8,
+        targetTheta: 0.20,
+        targetPhi: 1.36,
+        targetRadius: isMobile ? 10.6 : 8.8,
+        autoSpin: true,
+        isDragging: false,
+        lastUserInteraction: -9999,
+        progress: 0,
+        replayStart: performance.now(),
+        messageShown: false
+      };
+
+      const BLOOM_DURATION_SEC = 4.6;
+
+      function bindControls(dom) {
+        const pointers = new Map();
+        let lastPinchDist = null;
+
+        dom.addEventListener("pointerdown", (e) => {
+          try { dom.setPointerCapture(e.pointerId); } catch (_) {}
+          pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          state.isDragging = true;
+          state.lastUserInteraction = performance.now();
+          if (pointers.size === 2) {
+            const pts = Array.from(pointers.values());
+            lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          }
+        });
+
+        dom.addEventListener("pointermove", (e) => {
+          if (!pointers.has(e.pointerId)) return;
+          const prev = pointers.get(e.pointerId);
+          const dx = e.clientX - prev.x;
+          const dy = e.clientY - prev.y;
+          pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          state.lastUserInteraction = performance.now();
+
+          if (pointers.size === 1) {
+            state.targetTheta -= dx * 0.0075;
+            state.targetPhi = Math.max(0.22, Math.min(Math.PI - 0.25, state.targetPhi - dy * 0.0075));
+          } else if (pointers.size === 2) {
+            const pts = Array.from(pointers.values());
+            const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+            if (lastPinchDist !== null) {
+              state.targetRadius = Math.max(4.2, Math.min(18.0, state.targetRadius + (lastPinchDist - dist) * 0.02));
+            }
+            lastPinchDist = dist;
+          }
+        });
+
+        function endPointer(e) {
+          pointers.delete(e.pointerId);
+          if (pointers.size < 2) lastPinchDist = null;
+          if (pointers.size === 0) state.isDragging = false;
+        }
+
+        dom.addEventListener("pointerup", endPointer);
+        dom.addEventListener("pointercancel", endPointer);
+        dom.addEventListener("wheel", (e) => {
+          e.preventDefault();
+          state.targetRadius = Math.max(4.2, Math.min(18.0, state.targetRadius + e.deltaY * 0.005));
+          state.lastUserInteraction = performance.now();
+        }, { passive: false });
+      }
+
+      btnReplay.addEventListener("click", () => {
+        state.replayStart = performance.now();
+        state.progress = 0;
+        state.messageShown = false;
+        messageWrap.classList.remove("visible");
+      });
+
+      btnSpin.addEventListener("click", () => {
+        state.autoSpin = !state.autoSpin;
+        btnSpin.textContent = state.autoSpin ? "[ giro: sí ]" : "[ giro: no ]";
+      });
+
+      function updateBloomAndMessage(now) {
+        const elapsed = (now - state.replayStart) / 1000;
+        const raw = Math.min(1.0, elapsed / BLOOM_DURATION_SEC);
+        state.progress = 1.0 - Math.pow(1.0 - raw, 1.8);
+
+        if (!state.messageShown && raw >= 0.96) {
+          state.messageShown = true;
+          messageWrap.classList.add("visible");
+        }
+
+        if (state.autoSpin && !state.isDragging && (now - state.lastUserInteraction) > 1200) {
+          state.targetTheta += raw < 1.0 ? 0.0018 : 0.0040;
+        }
+
+        state.theta += (state.targetTheta - state.theta) * 0.08;
+        state.phi += (state.targetPhi - state.phi) * 0.08;
+        state.radius += (state.targetRadius - state.radius) * 0.1;
+      }
+
+      // ============================================================
+      // 5A. MOTOR THREE.JS + WEBGL (mismo estilo limpio y luminoso del lirio)
+      // ============================================================
+      function startThreeRenderer() {
+        const renderer = new THREE.WebGLRenderer({
+          antialias: false,
+          alpha: true,
+          powerPreference: "high-performance"
+        });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setClearColor(0x000000, 0);
+        stage.innerHTML = "";
+        stage.appendChild(renderer.domElement);
+        bindControls(renderer.domElement);
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 100);
+
+        const cell = 64;
+        const atlasCanvas = document.createElement("canvas");
+        atlasCanvas.width = cell * GLYPHS.length;
+        atlasCanvas.height = cell;
+        const ctx = atlasCanvas.getContext("2d");
+        ctx.clearRect(0, 0, atlasCanvas.width, atlasCanvas.height);
+        ctx.fillStyle = "#ffffff";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = 'bold 56px "Courier New", Courier, monospace';
+        for (let i = 0; i < GLYPHS.length; i++) {
+          if (GLYPHS[i] !== " ") ctx.fillText(GLYPHS[i], i * cell + cell * 0.5, cell * 0.53);
+        }
+
+        const atlasTex = new THREE.CanvasTexture(atlasCanvas);
+        atlasTex.minFilter = THREE.LinearFilter;
+        atlasTex.magFilter = THREE.LinearFilter;
+        atlasTex.wrapS = THREE.ClampToEdgeWrapping;
+        atlasTex.wrapT = THREE.ClampToEdgeWrapping;
+        atlasTex.needsUpdate = true;
+
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute("position", new THREE.Float32BufferAttribute(cloud.positions, 3));
+        geom.setAttribute("aNormal", new THREE.Float32BufferAttribute(cloud.normals, 3));
+        geom.setAttribute("aColor", new THREE.Float32BufferAttribute(cloud.colors, 3));
+        geom.setAttribute("aOrder", new THREE.Float32BufferAttribute(cloud.orders, 1));
+        geom.setAttribute("aSize", new THREE.Float32BufferAttribute(cloud.sizes, 1));
+        geom.setAttribute("aBias", new THREE.Float32BufferAttribute(cloud.biases, 1));
+
+        const material = new THREE.ShaderMaterial({
+          uniforms: {
+            uAtlas: { value: atlasTex },
+            uCharCount: { value: GLYPHS.length },
+            uProgress: { value: 0.0 },
+            uTime: { value: 0.0 },
+            uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+            uBaseSize: { value: isMobile ? 74.0 : 84.0 }
+          },
+          vertexShader: `
+            attribute vec3 aNormal;
+            attribute vec3 aColor;
+            attribute float aOrder;
+            attribute float aSize;
+            attribute float aBias;
+
+            uniform float uProgress;
+            uniform float uTime;
+            uniform float uPixelRatio;
+            uniform float uBaseSize;
+            uniform float uCharCount;
+
+            varying vec3 vColor;
+            varying float vCharIndex;
+            varying float vAlpha;
+
+            void main() {
+              float reveal = smoothstep(aOrder - 0.10, aOrder + 0.04, uProgress);
+              vAlpha = reveal;
+
+              float scatter = (1.0 - reveal) * 0.75;
+              vec3 animPos = position + aNormal * scatter;
+              animPos.y -= (1.0 - reveal) * 0.28;
+
+              float breath = sin(uTime * 1.1 + position.x * 1.2 + position.y * 0.9) * 0.012 * reveal;
+              animPos += aNormal * breath;
+
+              vec4 mvPosition = modelViewMatrix * vec4(animPos, 1.0);
+              gl_Position = projectionMatrix * mvPosition;
+
+              vec3 n = normalize(normalMatrix * aNormal);
+              vec3 lightDir1 = normalize(vec3(0.42, 0.70, 0.68));
+              vec3 lightDir2 = normalize(vec3(-0.58, -0.22, 0.45));
+
+              float diff1 = max(dot(n, lightDir1), 0.0);
+              float diff2 = max(dot(n, lightDir2), 0.0);
+              float rim = pow(1.0 - abs(n.z), 2.1);
+
+              float light = clamp(0.30 + diff1 * 0.74 + diff2 * 0.24 + rim * 0.30, 0.20, 1.40);
+              vec3 litColor = aColor * light;
+              litColor = mix(litColor, litColor * vec3(1.06, 1.02, 1.08) + vec3(0.04, 0.01, 0.06), rim * 0.42);
+              vColor = clamp(litColor, 0.0, 1.18);
+
+              float luma = dot(vColor, vec3(0.299, 0.587, 0.114));
+              float glyphNorm = clamp(luma * 0.88 + aBias, 0.10, 0.99);
+              vCharIndex = floor(glyphNorm * (uCharCount - 1.0));
+
+              float dist = max(1.8, -mvPosition.z);
+              float pointScale = (uBaseSize * aSize * uPixelRatio * (0.68 + 0.32 * reveal)) / dist;
+              gl_PointSize = clamp(pointScale, 3.5, 26.0);
+            }
+          `,
+          fragmentShader: `
+            uniform sampler2D uAtlas;
+            uniform float uCharCount;
+
+            varying vec3 vColor;
+            varying float vCharIndex;
+            varying float vAlpha;
+
+            void main() {
+              if (vAlpha < 0.02) discard;
+              vec2 uv = gl_PointCoord;
+              uv.y = 1.0 - uv.y;
+              float cellW = 1.0 / uCharCount;
+              vec2 atlasUV = vec2(vCharIndex * cellW + uv.x * cellW, uv.y);
+              float glyph = texture2D(uAtlas, atlasUV).a;
+              float alpha = glyph * vAlpha;
+              if (alpha < 0.08) discard;
+              gl_FragColor = vec4(vColor * (1.10 + glyph * 0.18), alpha);
+            }
+          `,
+          transparent: true,
+          depthWrite: true,
+          depthTest: true
+        });
+
+        scene.add(new THREE.Points(geom, material));
+
+        statusEl.textContent = cloud.count.toLocaleString("es-MX") + " caracteres ASCII";
+        setTimeout(() => { statusEl.style.opacity = "0.45"; }, 3500);
+
+        window.addEventListener("resize", () => {
+          const w = window.innerWidth;
+          const h = window.innerHeight;
+          camera.aspect = w / h;
+          camera.updateProjectionMatrix();
+          const pr = Math.min(window.devicePixelRatio || 1, 2);
+          renderer.setPixelRatio(pr);
+          renderer.setSize(w, h);
+          material.uniforms.uPixelRatio.value = pr;
+        });
+
+        const focusY = -0.30;
+        function animate(now) {
+          requestAnimationFrame(animate);
+          updateBloomAndMessage(now);
+
+          material.uniforms.uProgress.value = state.progress * 1.14;
+          material.uniforms.uTime.value = now * 0.001;
+
+          const sinPhi = Math.sin(state.phi);
+          camera.position.set(
+            state.radius * sinPhi * Math.sin(state.theta),
+            state.radius * Math.cos(state.phi) + focusY,
+            state.radius * sinPhi * Math.cos(state.theta)
+          );
+          camera.lookAt(0, focusY, 0);
+          renderer.render(scene, camera);
+        }
+
+        state.replayStart = performance.now();
+        requestAnimationFrame(animate);
+      }
+
+      // ============================================================
+      // 5B. RESPALDO 3D OFFLINE (Canvas 2D ASCII)
+      // ============================================================
+      function startCanvasFallback() {
+        const canvas = document.createElement("canvas");
+        const ctx = canvas.getContext("2d");
+        stage.innerHTML = "";
+        stage.appendChild(canvas);
+        bindControls(canvas);
+
+        let w = window.innerWidth;
+        let h = window.innerHeight;
+        let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        function resize() {
+          w = window.innerWidth;
+          h = window.innerHeight;
+          dpr = Math.min(window.devicePixelRatio || 1, 2);
+          canvas.width = Math.floor(w * dpr);
+          canvas.height = Math.floor(h * dpr);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        resize();
+        window.addEventListener("resize", resize);
+
+        const N = cloud.count;
+        const projected = new Array(N);
+        for (let i = 0; i < N; i++) projected[i] = { x: 0, y: 0, z: 0, ch: "", color: "", visible: false };
+
+        statusEl.textContent = N.toLocaleString("es-MX") + " caracteres ASCII (offline)";
+        setTimeout(() => { statusEl.style.opacity = "0.45"; }, 3500);
+
+        const pos = cloud.positions;
+        const nrm = cloud.normals;
+        const col = cloud.colors;
+        const ord = cloud.orders;
+        const bias = cloud.biases;
+        const focusY = -0.30;
+
+        function animate(now) {
+          requestAnimationFrame(animate);
+          updateBloomAndMessage(now);
+          const prog = state.progress * 1.14;
+
+          const sinPhi = Math.sin(state.phi);
+          const cx = state.radius * sinPhi * Math.sin(state.theta);
+          const cy = state.radius * Math.cos(state.phi) + focusY;
+          const cz = state.radius * sinPhi * Math.cos(state.theta);
+
+          const fwd = norm3([-cx, focusY - cy, -cz]);
+          const right = norm3(cross3(fwd, [0, 1, 0]));
+          const up = cross3(right, fwd);
+          const fovScale = (h * 0.5) / Math.tan((40 * Math.PI) / 360);
+          const halfW = w * 0.5;
+          const halfH = h * 0.5;
+
+          for (let i = 0; i < N; i++) {
+            const p = projected[i];
+            const rev = clamp01((prog - (ord[i] - 0.10)) / 0.14);
+            if (rev < 0.05) { p.visible = false; continue; }
+
+            const i3 = i * 3;
+            const scatter = (1.0 - rev) * 0.65;
+            const px = pos[i3] + nrm[i3] * scatter - cx;
+            const py = pos[i3 + 1] + nrm[i3 + 1] * scatter - (1.0 - rev) * 0.25 - cy;
+            const pz = pos[i3 + 2] + nrm[i3 + 2] * scatter - cz;
+
+            const vz = px * fwd[0] + py * fwd[1] + pz * fwd[2];
+            if (vz < 0.5) { p.visible = false; continue; }
+            const vx = px * right[0] + py * right[1] + pz * right[2];
+            const vy = px * up[0] + py * up[1] + pz * up[2];
+
+            const nx = nrm[i3] * right[0] + nrm[i3 + 1] * right[1] + nrm[i3 + 2] * right[2];
+            const ny = nrm[i3] * up[0] + nrm[i3 + 1] * up[1] + nrm[i3 + 2] * up[2];
+            const nz = -(nrm[i3] * fwd[0] + nrm[i3 + 1] * fwd[1] + nrm[i3 + 2] * fwd[2]);
+
+            const diff1 = Math.max(0, nx * 0.42 + ny * 0.70 + nz * 0.68);
+            const diff2 = Math.max(0, -nx * 0.58 - ny * 0.22 + nz * 0.45);
+            const rim = Math.pow(1.0 - Math.min(1, Math.abs(nz)), 2.1);
+            const light = Math.min(1.40, Math.max(0.20, 0.30 + diff1 * 0.74 + diff2 * 0.24 + rim * 0.30));
+
+            const r = Math.min(255, Math.round(col[i3] * light * 255));
+            const g = Math.min(255, Math.round(col[i3 + 1] * light * 255));
+            const b = Math.min(255, Math.round(col[i3 + 2] * light * 255));
+            const luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+            const gIdx = Math.min(GLYPHS.length - 1, Math.max(1, Math.floor(clamp01(luma * 0.88 + bias[i]) * (GLYPHS.length - 1))));
+
+            p.x = halfW + (vx / vz) * fovScale;
+            p.y = halfH - (vy / vz) * fovScale;
+            p.z = vz;
+            p.ch = GLYPHS[gIdx];
+            p.color = "rgb(" + r + "," + g + "," + b + ")";
+            p.visible = true;
+          }
+
+          projected.sort((a, b) => b.z - a.z);
+          ctx.clearRect(0, 0, w, h);
+          const fontPx = Math.max(8, Math.min(13, Math.round((isMobile ? 80 : 90) / state.radius)));
+          ctx.font = 'bold ' + fontPx + 'px "Courier New", Courier, monospace';
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+
+          for (let i = 0; i < N; i++) {
+            const p = projected[i];
+            if (!p.visible) continue;
+            ctx.fillStyle = p.color;
+            ctx.fillText(p.ch, p.x, p.y);
+          }
+        }
+
+        state.replayStart = performance.now();
+        requestAnimationFrame(animate);
+      }
+
+      // ============================================================
+      // 6. CARGADOR RESILIENTE DE THREE.JS
+      // ============================================================
+      const CDNS = [
+        "https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js",
+        "https://unpkg.com/three@0.128.0/build/three.min.js",
+        "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
+      ];
+
+      function boot() {
+        if (typeof window.THREE !== "undefined") {
+          try {
+            startThreeRenderer();
+            return;
+          } catch (err) {
+            console.warn("WebGL/Three.js falló, usando respaldo 3D Canvas:", err);
+            startCanvasFallback();
+            return;
+          }
+        }
+        startCanvasFallback();
+      }
+
+      function tryLoadCdn(index) {
+        if (index >= CDNS.length) {
+          boot();
+          return;
+        }
+        const script = document.createElement("script");
+        script.src = CDNS[index];
+        let done = false;
+        const timer = setTimeout(() => {
+          if (done) return;
+          done = true;
+          script.remove();
+          tryLoadCdn(index + 1);
+        }, 2200);
+        script.onload = () => { if (!done) { done = true; clearTimeout(timer); boot(); } };
+        script.onerror = () => { if (!done) { done = true; clearTimeout(timer); tryLoadCdn(index + 1); } };
+        document.head.appendChild(script);
+      }
+
+      tryLoadCdn(0);
+    })();
+  </script>
+</body>
+</html>
